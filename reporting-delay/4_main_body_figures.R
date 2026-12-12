@@ -66,7 +66,7 @@ all_locations <- fread(paste0(results_dir, "all_metric_results.csv")) %>%
   )
 
 ### simulations under the null ###
-load(file = paste0(results_dir, "all_sim_results.RData")) # this is metric_comb
+load(file = paste0(results_dir, "all_sim_results_M5000_w_only.RData")) # this is metric_comb
 
 ### results for emerging variant time series ###
 emerge_join <- fread(paste0(results_dir, "emerging_variant_ts.csv")) %>%
@@ -75,9 +75,9 @@ emerge_join <- fread(paste0(results_dir, "emerging_variant_ts.csv")) %>%
   left_join(metric_comb)
 
 ### dominant variant/variant turnover ###
-dominant_variant_w <- read_csv(
+dominant_variant_w <- read.csv(
   paste0(results_dir, "dominant_variant_w_merged.csv"),
-  show_col_types = FALSE
+  #show_col_types = FALSE
 ) %>%
   mutate(Date = as.Date(Date))
 
@@ -256,15 +256,28 @@ ggsave(filename = "w_vs_reporting_rate.png", path = output_dir,
 denom <- metric_comb %>%
   filter(Metric == "w",
          r < 100,
-         n > 1,
+         n > 5000,
          #n <= 5000,
-         True_Value >= 1,
+         True_Value >= 0.025,
   )
 num <- denom %>% filter(pvalue < 0.05)
 
 nrow(num)/nrow(denom) 
 
+#####
 
+denom <- metric_comb %>%
+  filter(
+    Metric == "w",
+    r < 100,
+    n > 1,
+    Location != "Global",
+    delay_days == 21
+  )
+
+num <- denom %>% filter(pvalue < 0.05)
+
+round(nrow(num)/nrow(denom), 3)
 
 #################################
 ### Simulations & Time Series ###
@@ -336,6 +349,21 @@ compare_n <- metric_comb %>%
         legend.text = element_text(size = 15)) +
   facet_wrap(~ delay_days, ncol = 2)
 
+#####
+
+# compare_n_ts <- metric_comb %>%
+#   filter(Metric == "w",
+#          Location %in% c("Brazil", "Denmark", "United States"),
+#          delay_days %in% c(7, 14),
+#          n > 1
+#   ) %>%
+#   select(Location, Date, delay_days, n) %>%
+#   pivot_wider(names_from = c("Location", "delay_days"), values_from = "n")
+# 
+# range((compare_n_ts$`United States_7`)/(compare_n_ts$Brazil_7), na.rm = T)
+# range((compare_n_ts$`United States_14`)/(compare_n_ts$Brazil_14), na.rm = T)
+
+#####
 
 # r time series
 compare_r <- metric_comb %>%
