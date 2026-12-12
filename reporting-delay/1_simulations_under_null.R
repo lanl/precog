@@ -58,10 +58,77 @@ calc_norms <- function(p_sim, p_val, norm_type){
   return(norm)
 }
 
-# run simulations under null (no bias) for observed n and p_val
-run_sim <- function(n, p_val, true_w, true_fei, true_L1, true_L2, true_Linf, M){
+# Reconstruct the final count vector from the stored reporting rate and
+# validation proportions.  The simulation is stopped if this reconstruction
+# does not recover integer counts consistent with p_val.
+reconstruct_Y_val <- function(n, r, p_val, tol = 1e-8){
+  if(!is.finite(n) || n < 0 || n != round(n)){
+    stop("n must be a non-negative integer.")
+  }
+  if(!is.finite(r) || r <= 0 || r > 100){
+    stop("r must be a reporting percentage in (0, 100].")
+  }
+  if(any(!is.finite(p_val)) || any(p_val < 0) ||
+     abs(sum(p_val) - 1) > tol){
+    stop("p_val must be a non-negative proportion vector summing to one.")
+  }
+  
+  # r is stored as a percentage: r = 100 * n / N.
+  N <- round(100 * n / r)
+  if(N < n){
+    stop("Inferred final sample size N is smaller than n.")
+  }
+  
+  unrounded_Y_val <- N * p_val
+  Y_val <- round(unrounded_Y_val)
+  
+  if(sum(Y_val) != N || any(abs(unrounded_Y_val - Y_val) > tol)){
+    stop(
+      "Could not exactly reconstruct final variant counts from n, r, and p_val. ",
+      "Use the original final count vector instead of the reconstructed values."
+    )
+  }
+  
+  return(as.integer(Y_val))
+}
+
+# Draw from a multivariate hypergeometric distribution by drawing each
+# category in turn from the remaining finite population.  This samples
+# sequences without replacement from Y_val.
+rmvhyper <- function(Y_val, size, M){
+  K <- length(Y_val)
+  Y_sim <- matrix(0L, nrow = K, ncol = M)
+  
+  for(m in seq_len(M)){
+    remaining_counts <- Y_val
+    remaining_total <- sum(remaining_counts)
+    remaining_draws <- size
+    
+    for(k in seq_len(K - 1)){
+      Y_sim[k, m] <- rhyper(
+        nn = 1,
+        m = remaining_counts[k],
+        n = remaining_total - remaining_counts[k],
+        k = remaining_draws
+      )
+      remaining_total <- remaining_total - remaining_counts[k]
+      remaining_draws <- remaining_draws - Y_sim[k, m]
+    }
+    
+    Y_sim[K, m] <- remaining_draws
+  }
+  
+  return(Y_sim)
+}
+
+# Run conditional null simulations for the observed n and p_val.  Under the
+# null, the n near-real-time sequences are a random subset of the N final
+# sequences, conditional on the reconstructed final count vector Y_val.
+run_sim <- function(n, r, p_val, true_w, true_fei, true_L1, true_L2, true_Linf, M){
+  Y_val <- reconstruct_Y_val(n = n, r = r, p_val = p_val)
+  
   set.seed(12)
-  Y_sim = rmultinom(n = M, size = n, prob = p_val)
+  Y_sim <- rmvhyper(Y_val = Y_val, size = n, M = M)
   
   # Cohen's w
   w_sim <- apply(Y_sim, 2, calc_w, n = n, p_val = p_val)
@@ -118,6 +185,7 @@ sim_loc_delay <- function(loc, delay, filter_df, M = 1000){
   for(i in 1:nrow(filter_df)){
     sim_params <- filter_df[i, ]
     n <- sim_params$n
+    r <- sim_params$r
     p_val <- sim_params$p_val[[1]]
     K <- sim_params$K
     true_w <- sim_params$w
@@ -129,8 +197,26 @@ sim_loc_delay <- function(loc, delay, filter_df, M = 1000){
     if(any(is.na(p_val))){
       new_pvalues <- data.frame(w = 0, Fei = 0, L1 = 0, L2 = 0, Linf = 0)
       new_q95 <- data.frame(w = 0, Fei = 0, L1 = 0, L2 = 0, Linf = 0)
+      new_pvalues <- data.frame(w = NA_real_)
+      new_q95 <- data.frame(w = NA_real_)
     } else {
-      new_vals <- run_sim(n, p_val, true_w, true_fei, true_L1, true_L2, true_Linf, M)
+      new_vals <- run_sim(n, r, p_val, true_w, true_fei, true_L1, true_L2, true_Linf, M)
+      new_pvalues <- new_vals$pvalues
+      new_q95 <- new_vals$q95
+    }
+    
+    if(any(is.na(p_val))){
+      if(isTRUE(r == 100)){
+        new_pvalues <- data.frame(w = 1, Fei = 1, L1 = 1, L2 = 1, Linf = 1)
+        new_q95 <- data.frame(w = 0, Fei = 0, L1 = 0, L2 = 0, Linf = 0)
+      } else {
+        new_pvalues <- data.frame(w = NA_real_, Fei = NA_real_, L1 = NA_real_,
+                                  L2 = NA_real_, Linf = NA_real_)
+        new_q95 <- data.frame(w = NA_real_, Fei = NA_real_, L1 = NA_real_,
+                              L2 = NA_real_, Linf = NA_real_)
+      }
+    } else {
+      new_vals <- run_sim(n, r, p_val, true_w, M)
       new_pvalues <- new_vals$pvalues
       new_q95 <- new_vals$q95
     }
@@ -218,6 +304,6 @@ find_pvalues_and_q95 <- function(M, file_name){
   
 }
 
-find_pvalues_and_q95(M = 1000, "all_sim_results.RData")
+find_pvalues_and_q95(M = 1000, "all_sim_results_M1000_full_metrics.RData")
 find_pvalues_and_q95(M = 500, "sim_results_M_500.RData")
 find_pvalues_and_q95(M = 5000, "sim_results_M_5000.RData")

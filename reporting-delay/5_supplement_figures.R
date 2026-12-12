@@ -66,7 +66,7 @@ all_locations <- fread(paste0(results_dir, "all_metric_results.csv")) %>%
   )
 
 ### simulations under the null ###
-load(file = paste0(results_dir, "all_sim_results.RData")) # this is metric_comb
+load(file = paste0(results_dir, "all_sim_results_M1000_full_metrics.RData")) # this is metric_comb
 
 ### results for emerging variant time series ###
 emerge_join <- fread(paste0(results_dir, "emerging_variant_ts.csv")) %>%
@@ -74,6 +74,12 @@ emerge_join <- fread(paste0(results_dir, "emerging_variant_ts.csv")) %>%
   select(-c(V1)) %>%
   left_join(metric_comb)
 
+### dominant variant/variant turnover ###
+dominant_variant_w <- read.csv(
+  paste0(results_dir, "dominant_variant_w_merged.csv"),
+  #show_col_types = FALSE
+) %>%
+  mutate(Date = as.Date(Date))
 
 ######################
 ### n-r categories ###
@@ -554,3 +560,112 @@ find_cor("Denmark", 30, "spearman")
 find_cor("United States", 21, "spearman")
 find_cor("United States", 30, "spearman")
 
+########################
+### Variant turnover ###
+########################
+
+plot_data <- dominant_variant_w %>%
+  filter(!is.na(delta_p_val),
+         !is.na(w),
+         n > 1,
+         r < 100) %>%
+  mutate(delay_days = factor(delay_days, levels = c(7, 14, 21, 30)),
+         n_int = cut(n,
+                     breaks = c(0, 50, 500, Inf),
+                     labels = c("(1, 50]", "(50, 500]", "> 500"),
+                     include.lowest = TRUE),
+         r_int = cut(r,
+                     breaks = c(0, 10, 25, 50, 100),
+                     labels = c("(0, 10]", "(10, 25]", "(25, 50]", "(50, 100)"),
+                     include.lowest = TRUE),
+         delta_int = cut(delta_p_val,
+                         breaks = c(-1, -0.25, -0.1, -0.05, -0.025, -0.01,
+                                    0, 0.01, 0.025, 0.05, 0.1, 0.25, 1),
+                         labels = c("[-1, -0.25]", "(-0.25, -0.1]", "(-0.1, -0.05]",
+                                    "(-0.05, -0.025]", "(-0.025, -0.01]", "(-0.01, 0]",
+                                    "(0, 0.01]", "(0.01, 0.025]", "(0.025, 0.05]",
+                                    "(0.05, 0.1]", "(0.1, 0.25]", "(0.25, 1]"),
+                         include.lowest = TRUE),
+         abs_delta = abs(delta_p_val),
+         abs_delta_int = cut(abs_delta,
+                             breaks = c(0, 0.01, 0.025, 0.05, 0.1, 1),
+                             labels = c("(0, 0.01]", "(0.01, 0.025]", 
+                                        "(0.025, 0.05]", "(0.05, 0.1]", 
+                                        "(0.1, 1]"),
+                             include.lowest = TRUE))
+
+prepare_turnover_data <- function(data, turnover_column) {
+  data %>%
+    #filter(delay_days == 7) %>%
+    mutate(
+      turnover = factor(
+        .data[[turnover_column]],
+        levels = c(FALSE, TRUE),
+        labels = c("Non-turnover", "Turnover")),
+      n_int = cut(n,
+                  breaks = c(0, 50, 500, Inf),
+                  labels = c("n: 2-50", "n: 51-500", "n > 500"),
+                  include.lowest = TRUE)) %>%
+    group_by(n_int, r_int, turnover) %>%
+    mutate(
+      q1 = quantile(w, 0.25, na.rm = TRUE),
+      q3 = quantile(w, 0.75, na.rm = TRUE),
+      iqr = q3 - q1,
+      plot_point = between(w, q1 - 1.5 * iqr, q3 + 1.5 * iqr)
+    ) %>%
+    ungroup()
+}
+
+turnover_cols <- c(
+  "Non-turnover" = "#56B4E9",
+  "Turnover"     = "#E69F00"
+)
+
+plot_turnover <- function(turnover_data, fig_name) {
+  p <- ggplot(turnover_data, aes(x = turnover, y = w)) +
+    geom_jitter(
+      data = ~ filter(.x, plot_point),
+      aes(color = turnover),
+      alpha = 0.15
+    ) +
+    geom_boxplot(aes(fill = turnover), outliers = FALSE, alpha = 0) +
+    scale_color_manual(values = turnover_cols) +
+    scale_fill_manual(values = turnover_cols) +
+    ggh4x::facet_grid2(
+      delay_days ~ n_int,
+      scales = "free_y",
+      independent = "y"
+    ) +
+    labs(x = NULL, y = "Cohen's w") +
+    theme_bw() +
+    theme(legend.position = "none")
+  
+  ggsave(
+    paste0(output_dir, fig_name),
+    p,
+    width = 9,
+    height = 9,
+    dpi = 300
+  )
+}
+
+
+turnover_2wk_before_after <- prepare_turnover_data(
+  plot_data,
+  "turnover_2wk_before_after"
+)
+
+
+turnover_1wk_before_after <- prepare_turnover_data(
+  plot_data,
+  "turnover_1wk_before_after"
+)
+
+turnover_2wk_after <- prepare_turnover_data(
+  plot_data,
+  "turnover_2wk_after"
+)
+
+plot_turnover(turnover_2wk_before_after, "turnover_2wk_before_after.png")
+plot_turnover(turnover_1wk_before_after, "turnover_1wk_before_after.png")
+plot_turnover(turnover_2wk_after, "turnover_2wk_after.png")

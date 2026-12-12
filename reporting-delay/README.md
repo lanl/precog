@@ -5,7 +5,7 @@
 ---
 ## Cloning the repository
 
-The following commands download only the `reporting-delay` directory from the Precog repository:
+The following commands check out the `reporting-delay` directory from the Precog repository:
 
 ```bash
 git clone --filter=blob:none --sparse https://github.com/lanl/precog.git
@@ -29,20 +29,20 @@ reporting-delay/
 └── *.R
 ```
 
-Paths in the scripts are defined relative to the parent `precog/` directory, so run the scripts from that directory. Scripts are numbered in workflow order.
+The scripts use paths beginning with `./precog/reporting-delay/`. Run them from the directory that contains the `precog/` checkout, not from inside it. Paths listed below are relative to `precog/reporting-delay/`.
 
 ## Analysis workflow
 
 ### `0_calculate_bias_metrics.R`
 
-**Input:** `reporting-delay/reporting_delay_data.csv`
+**Input:** `reporting_delay_data.csv`
 
 For each location, collection date, and 7-, 14-, 21-, or 30-day reporting threshold, this script compares near-real-time variant proportions with validation proportions calculated after all sequences have been reported. Calculations use a seven-day collection window by default and include Cohen's $w$, Fei, the L1, L2, and L-infinity vector norms, near-real-time sample size (`n`), reporting rate (`r`), and number of co-circulating lineages (`K`). It also performs sensitivity analyses using three- and 14-day collection windows and broader, collapsed Omicron categories.
 
 **Outputs:**
 
 - `results/all_metric_results.csv`: metrics from the primary seven-day collection window.
-- `results/all_metric_results.RData`: filtered primary results, including `p_nrt` and `p_val`, used as input to the null simulations.
+- `results/all_metric_results.RData`: the `for_sim` object, containing primary results for November 1, 2020 through December 31, 2022 with more than one variant category and nonmissing `n` and `w`. It includes `p_nrt`, `p_val`, and the reporting rate `r` as a percentage.
 - `results/all_metric_results_3_window.csv`: three-day collection-window sensitivity analysis for Brazil, Denmark, and the United States.
 - `results/all_metric_results_14_window.csv`: 14-day collection-window sensitivity analysis for Brazil, Denmark, and the United States.
 - `results/all_metric_results_collapse_omicron.csv`: seven-day collection-window sensitivity analysis using collapsed Omicron categories for Brazil, Denmark, and the United States.
@@ -51,19 +51,29 @@ For each location, collection date, and 7-, 14-, 21-, or 30-day reporting thresh
 
 **Input:** `results/all_metric_results.RData`
 
-For every eligible location-date-delay observation, this script draws multinomial samples of size `n` from the corresponding validation composition (`p_val`). It calculates null distributions, Monte Carlo p-values, and 95th percentiles for Cohen's $w$, Fei, and the three vector norms.
+Under the null, the `n` near-real-time sequences are a random subset of the final reported sequences. The script reconstructs the final variant counts from `n`, the reporting percentage `r`, and the validation proportions `p_val`, then draws samples of size `n` without replacement using a multivariate hypergeometric distribution. It checks that the reconstructed counts agree with the validation proportions and sum to the inferred final sample size.
 
-**Outputs:**
+**Configured outputs (see the reproducibility note below):**
 
-- `results/all_sim_results.RData`: primary results from 1,000 draws per observation.
+- `results/all_sim_results_M1000_full_metrics.RData`: 1,000 draws per observation for Cohen's $w$, Fei, and the three vector norms; this is the input to the supplemental figures.
 - `results/sim_results_M_500.RData`: sensitivity results from 500 draws per observation.
-- `results/sim_results_M_5000.RData`: sensitivity results from 5,000 draws per observation.
+- `results/sim_results_M_5000.RData`: all-metric sensitivity results from 5,000 draws per observation; this is not the Cohen's-$w$-only file loaded by the main-text figure script.
 
-Each file contains the `metric_comb` object, which combines observed metrics with their simulated p-values and 95th percentiles and adds sample-size, reporting-rate, and p-value categories.
+Each configured output stores `metric_comb`, with observed metric values, upper-tail Monte Carlo p-values (counting ties), null 95th percentiles, and categories for sample size, reporting rate, and p-value.
+
+**Reproducibility note:** As supplied, the all-metric simulation loop contains a second `run_sim()` call that omits required arguments for rows with nonmissing `p_val`. Resolve the duplicate simulation block before regenerating the all-metric outputs. This issue does not affect the separate Cohen's $w$-only script below.
+
+### `2_simulations_under_null_w_only.R`
+
+**Input:** `results/all_metric_results.RData` (the `for_sim` object from script 0)
+
+This script uses the same multivariate hypergeometric null but runs 5,000 draws per eligible observation for Cohen's $w$ only. It summarizes the null distribution with an upper-tail Monte Carlo p-value and a 95th percentile. When `p_val` is missing, it records a p-value of 1 and a 95th percentile of 0 for 100% reporting, and missing values for both otherwise.
+
+**Output:** `results/all_sim_results_M5000_w_only.RData` (the `metric_comb` object used by the main-text figure script)
 
 ### `2_find_emerging_variants.R`
 
-**Input:** `reporting-delay/reporting_delay_data.csv`
+**Input:** `reporting_delay_data.csv`
 
 For each location, collection date, lineage, and 7-, 14-, 21-, or 30-day reporting threshold, this script calculates the validation proportion (`p_val`), near-real-time proportion (`p_nrt`), and their difference (`p_val - p_nrt`) using a seven-day collection window.
 
@@ -87,13 +97,13 @@ This script identifies the dominant validation lineage for each location and dat
 
 **Inputs:**
 
-- `reporting-delay/reporting_delay_data.csv`
+- `reporting_delay_data.csv`
 - `results/all_metric_results.csv`
-- `results/all_sim_results.RData`
+- `results/all_sim_results_M5000_w_only.RData`: 5,000-draw Cohen's $w$ results from `2_simulations_under_null_w_only.R`.
 - `results/emerging_variant_ts.csv`
 - `results/dominant_variant_w_merged.csv`
 
-This script generates the manuscript's main-text figures and prints several supporting numerical summaries to the R console.
+This script generates the main-text figures as PNGs, including the dominant-variant rate-of-change plot and the turnover comparison at 7 days post-collection. It also computes supporting numerical summaries, including nominal significance rates.
 
 **Outputs in `plots/main_body/`:**
 
@@ -110,13 +120,14 @@ This script generates the manuscript's main-text figures and prints several supp
 
 **Inputs:**
 
-- `reporting-delay/reporting_delay_data.csv`
+- `reporting_delay_data.csv`
 - `results/all_metric_results.csv`
 - `results/all_metric_results_collapse_omicron.csv`
-- `results/all_sim_results.RData`
+- `results/all_sim_results_M1000_full_metrics.RData`
 - `results/emerging_variant_ts.csv`
+- `results/dominant_variant_w_merged.csv`
 
-This script generates supplemental analyses and figures, including comparisons among bias metrics, null-distribution thresholds, emerging-variant time series, and the Omicron-category sensitivity analysis. It also prints metric correlations and full-versus-collapsed Omicron correlations to the R console.
+This script generates supplemental PNGs for comparisons among bias metrics, null-distribution thresholds, emerging-variant time series, and the Omicron-category sensitivity analysis. It also generates turnover comparisons across all four reporting thresholds for each of three turnover definitions and computes metric correlations and full-versus-collapsed Omicron correlations.
 
 **Outputs in `plots/supplement/`:**
 
@@ -129,28 +140,38 @@ This script generates supplemental analyses and figures, including comparisons a
 - `Brazil_7_emerge.png`
 - `Brazil_14_emerge.png`
 - `category_sensitivity.png`
+- `turnover_2wk_before_after.png`
+- `turnover_1wk_before_after.png`
+- `turnover_2wk_after.png`
 
 ## Running the analysis
 
-From the parent `precog/` directory, run the scripts in order:
+From the directory containing the `precog/` checkout, create the output directories if needed and run the shared analysis and main-text figure scripts:
 
 ```bash
-Rscript reporting-delay/0_calculate_bias_metrics.R
-Rscript reporting-delay/1_simulations_under_null.R
-Rscript reporting-delay/2_find_emerging_variants.R
-Rscript reporting-delay/3_dominant_variant_results.R
-Rscript reporting-delay/4_main_body_figures.R
-Rscript reporting-delay/5_supplement_figures.R
+mkdir -p precog/reporting-delay/{results,plots/main_body,plots/supplement}
+Rscript precog/reporting-delay/0_calculate_bias_metrics.R
+Rscript precog/reporting-delay/2_simulations_under_null_w_only.R
+Rscript precog/reporting-delay/2_find_emerging_variants.R
+Rscript precog/reporting-delay/3_dominant_variant_results.R
+Rscript precog/reporting-delay/4_main_body_figures.R
+```
+
+After resolving the duplicate simulation block described above, run the all-metric simulations and supplemental figure script:
+
+```bash
+Rscript precog/reporting-delay/1_simulations_under_null.R
+Rscript precog/reporting-delay/5_supplement_figures.R
 ```
 
 ---
 
 ## Citation
-M. Mancuso, L.J. Beesley, D. Osthus, L.A. Castro. (202x). A method to quantify infectious disease variant proportion bias arising from reporting delay.  _In Review._ 
+M. Mancuso, L.J. Beesley, D. Osthus, L.A. Castro. (202x). A method to quantify infectious disease variant proportion bias arising from reporting delay.  _In Review._
 
 ## Release
 
-This software has been approved for open source release and has been assigned **O4726** 
+This software has been approved for open source release and has been assigned **O4726**
 
 ## Copyright
 
